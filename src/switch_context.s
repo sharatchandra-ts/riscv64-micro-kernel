@@ -50,3 +50,34 @@ switch_to_task:
 
   # Resume Execution
   ret            # Jumps to restored ra (0(a1))
+
+.global switch_to_user_task
+switch_to_user_task:
+  # Restore Target Context from new_ctx (a1)
+  ld ra,   0(a1)
+  ld sp,   8(a1)
+  ld gp,  16(a1)
+  ld tp,  24(a1)
+  ld s0,  32(a1)
+  ld s1,  40(a1)
+  ld s2,  48(a1)
+  ld s3,  56(a1)
+  ld s4,  64(a1)
+  ld s5,  72(a1)
+  ld s6,  80(a1)
+  ld s7,  88(a1)
+  ld s8,  96(a1)
+  ld s9, 104(a1)
+  ld s10,112(a1)
+  ld s11,120(a1)
+ 
+  ld   t0, 128(a1)
+  csrw satp, t0 
+  sfence.vma
+
+  li t0, 2 # 1<<1, i.e. the SIE bit
+  csrs sstatus, t0
+
+  # Resume Execution
+  ret            # Jumps to restored ra (0(a1))
+

@@ -4,8 +4,10 @@
 #   a0 = entry_point  (virtual address of code, e.g., TASK_TEXT_VA)
 #   a1 = user_sp      (virtual address of stack top, e.g., TASK_STACK_VA + size)
 #   a2 = kernel_sp    (virtual address of kernel top)
+#   a3 = new_satp_value
 
 enter_user_mode:
+
   # Set target U-mode entry address into sepc
   csrw sepc, a0
 

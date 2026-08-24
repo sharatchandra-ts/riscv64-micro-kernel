@@ -45,6 +45,7 @@ typedef struct {
   task_state_t state;
   context_t    context;
   bool is_user_task;
+  bool has_started;
   uint64_t kernel_sp;
 } Task;
 

@@ -37,7 +37,7 @@ void taskA(void){
 }
 
 void taskB(void){
-  for(int i = 0; i < 5; i++){
+  while(1){
     uart_puts("task: B\n");
   }
   task_exit();
@@ -50,11 +50,12 @@ int kmain(void){
   uart_puts("Hello World! \n");
   satp_init();
   uart_puts("Paging enabled successfully!\n");
+  tasks_init();
 
   kernel_ctx.satp = (8ULL << 60) | root_ppn;
 
-  task_create(NULL, 1, PTE_U);
-  task_create(taskB, 1, 0);
+  task_create(0, 1, PTE_U);
+  task_create(taskB, 1, PTE_U);
 
   while(1);
 }

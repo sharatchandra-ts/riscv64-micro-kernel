@@ -52,7 +52,8 @@ uint64_t trap_handler(uint64_t scause, uint64_t sepc, uint64_t stval){
 
       case EXCEPTION_ECALL_U:
         uart_puts("Environment call from U-mode\n");
-        while(1);
+        //while(1);
+        break;
 
       default:
         uart_puts("Unknown Exception\n");

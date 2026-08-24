@@ -7,6 +7,8 @@
 
 
 extern void switch_to_task(context_t *old_ctx, context_t *new_ctx);
+extern void switch_to_user_task(context_t *old_ctx, context_t *new_ctx);
+extern void enter_user_mode(uint64_t entry_point, uint64_t user_sp, uint64_t kernel_sp);
 extern void user_task_entry_trampoline(void);
 extern char user_task[];
 extern char user_task_end[];
@@ -15,11 +17,14 @@ static Task tasks[MAX_TASKS];
 // -1 = "no task running yet, we're in kmain"
 static int current_task = -1;
 
-void task_init(void){
+void tasks_init(void){
   for(int i=0; i < MAX_TASKS; i++){
     tasks[i].state = TASK_STATE_UNUSED;
+    tasks[i].has_started = false;
   }
 }
+
+
 
 int task_create(void (*entry_point)(void), int stack_pages, uint64_t flags){
   if (stack_pages > MAX_TASK_PAGES) {
@@ -41,17 +46,17 @@ int task_create(void (*entry_point)(void), int stack_pages, uint64_t flags){
       // tasks[i].kernel_sp = stack_top;
 
      if (flags & PTE_U) {
-        uint64_t code_pa = (uint64_t) pmm_alloc_raw_page();
-        memset((void *)code_pa, 0, PAGE_SIZE);
+        // Allocating the .text section for the user task
+        uint64_t code_pa = (uint64_t) pmm_alloc_zeroed_page();
         size_t code_size = (size_t)(user_task_end - user_task);
         memcpy((void *)code_pa, (const void *)user_task, code_size);
         vmm_map_page(root_ppm_local, TASK_TEXT_VA, code_pa, PTE_R | PTE_X | PTE_U | PTE_V);
 
-        task_entry = (uint64_t) user_task_entry_trampoline;
+        // Allocating the kernel stack
+        vmm_alloc_page(root_ppm_local, TASK_KERNEL_STACK_VA, PTE_R | PTE_W | PTE_V);
+        tasks[i].kernel_sp = TASK_KERNEL_STACK_VA + PAGE_SIZE; 
 
-        uint8_t *kstack = pmm_alloc_raw_page();
-        vmm_map_page(root_ppm_local, TASK_KERNEL_STACK_VA, (uint64_t)kstack, PTE_R | PTE_W | PTE_V);
-        tasks[i].kernel_sp = (uint64_t)kstack + PAGE_SIZE;
+        task_entry = TASK_TEXT_VA;
       }
 
       tasks[i].pid = i;
@@ -60,12 +65,15 @@ int task_create(void (*entry_point)(void), int stack_pages, uint64_t flags){
       tasks[i].context.sp = stack_top;
       tasks[i].context.satp = (8ULL << 60) | root_ppm_local;
       tasks[i].is_user_task = ((flags & PTE_U) != 0);
+      tasks[i].has_started = false;
       return i;
     }
   }
   uart_puts("TASK LIST is full\n");
   return -1;
 }
+
+
 
 void yield(void){
   int old_task = current_task;
@@ -90,16 +98,32 @@ void yield(void){
   tasks[next_task].state = TASK_STATE_RUNNING;
   current_task = next_task;
 
-  // Special case: old_task == -1 means we're yielding FROM kmain,
-  // not from a real task slot — need a separate context for that.
-  if (old_task == -1) {
-    switch_to_task(&kernel_ctx, &tasks[next_task].context);
-  } else {
-    switch_to_task(&tasks[old_task].context, &tasks[next_task].context);
+  // Select appropriate source context (kmain vs. previous task)
+  context_t *old_ctx = (old_task == -1) ? &kernel_ctx : &tasks[old_task].context;
+
+  if (tasks[next_task].is_user_task && !tasks[next_task].has_started) {
+    asm volatile("csrw satp, %0; sfence.vma" :: "r"(tasks[next_task].context.satp));
+    uart_puts("Entered user task for the first time\n");
+    tasks[next_task].has_started = true;
+    enter_user_mode(
+      TASK_TEXT_VA, 
+      tasks[next_task].context.sp, 
+      tasks[next_task].kernel_sp 
+    );
+
+    return;
+  } else if (tasks[next_task].is_user_task) {
+    
+    switch_to_user_task(old_ctx, &tasks[next_task].context); 
   }
+  
+  uart_putf("User mode: %d, id: %d,satp: %lx\n", tasks[next_task].is_user_task, next_task,  tasks[next_task].context.satp);
+  switch_to_task(old_ctx, &tasks[next_task].context); 
 }
 
-void task_exit(void){
+
+
+void task_exit(void) {
   int old_task = current_task;
   tasks[old_task].state = TASK_STATE_UNUSED;
 
@@ -114,14 +138,25 @@ void task_exit(void){
 
   if (next_task == -1) {
     uart_puts("No ready tasks left after exit!\n");
-    while(1);  // nothing left to run — halt, don't return
+    while(1);
   }
 
   tasks[next_task].state = TASK_STATE_RUNNING;
   current_task = next_task;
+  uart_puts("After task terminate\n");
 
-  // Note: passing &tasks[old_task].context as a throwaway —
-  // its saved state will never be read again, but switch_to_task
-  // needs SOME valid pointer to write into.
+  // Check if transitioning into a user task for the first time
+  if (tasks[next_task].is_user_task && !tasks[next_task].has_started) {
+    uart_puts("After task terminate\n");
+    asm volatile("csrw satp, %0; sfence.vma" :: "r"(tasks[next_task].context.satp));
+    tasks[next_task].has_started = true;
+    enter_user_mode(
+      TASK_TEXT_VA, 
+      tasks[next_task].context.sp, 
+      tasks[next_task].kernel_sp 
+    );
+    return;
+  }
+  
   switch_to_task(&tasks[old_task].context, &tasks[next_task].context);
 }
