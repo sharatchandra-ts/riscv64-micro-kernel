@@ -7,9 +7,7 @@
 
 
 extern void switch_to_task(context_t *old_ctx, context_t *new_ctx);
-extern void switch_to_user_task(context_t *old_ctx, context_t *new_ctx);
-extern void enter_user_mode(uint64_t entry_point, uint64_t user_sp, uint64_t kernel_sp);
-extern void user_task_entry_trampoline(void);
+extern void enter_user_mode(uint64_t entry_point, uint64_t user_sp, uint64_t kernel_sp, uint64_t satp);
 extern char user_task[];
 extern char user_task_end[];
 
@@ -43,7 +41,8 @@ int task_create(void (*entry_point)(void), int stack_pages, uint64_t flags){
 
       uint64_t stack_top = TASK_STACK_VA + ((uint64_t)stack_pages * PAGE_SIZE);
       uint64_t task_entry = (uint64_t)entry_point;
-      // tasks[i].kernel_sp = stack_top;
+      
+      tasks[i].kernel_sp = stack_top;
 
      if (flags & PTE_U) {
         // Allocating the .text section for the user task
@@ -92,9 +91,9 @@ void yield(void){
   }
 
   if (next_task == -1){
-    uart_puts("No ready tasks to yield to!\n");
     return;
   }
+
   tasks[next_task].state = TASK_STATE_RUNNING;
   current_task = next_task;
 
@@ -102,22 +101,17 @@ void yield(void){
   context_t *old_ctx = (old_task == -1) ? &kernel_ctx : &tasks[old_task].context;
 
   if (tasks[next_task].is_user_task && !tasks[next_task].has_started) {
-    asm volatile("csrw satp, %0; sfence.vma" :: "r"(tasks[next_task].context.satp));
     uart_puts("Entered user task for the first time\n");
     tasks[next_task].has_started = true;
     enter_user_mode(
-      TASK_TEXT_VA, 
+      tasks[next_task].context.ra, 
       tasks[next_task].context.sp, 
-      tasks[next_task].kernel_sp 
+      tasks[next_task].kernel_sp,
+      tasks[next_task].context.satp 
     );
-
     return;
-  } else if (tasks[next_task].is_user_task) {
-    
-    switch_to_user_task(old_ctx, &tasks[next_task].context); 
   }
   
-  uart_putf("User mode: %d, id: %d,satp: %lx\n", tasks[next_task].is_user_task, next_task,  tasks[next_task].context.satp);
   switch_to_task(old_ctx, &tasks[next_task].context); 
 }
 
@@ -143,20 +137,48 @@ void task_exit(void) {
 
   tasks[next_task].state = TASK_STATE_RUNNING;
   current_task = next_task;
-  uart_puts("After task terminate\n");
 
   // Check if transitioning into a user task for the first time
   if (tasks[next_task].is_user_task && !tasks[next_task].has_started) {
     uart_puts("After task terminate\n");
-    asm volatile("csrw satp, %0; sfence.vma" :: "r"(tasks[next_task].context.satp));
     tasks[next_task].has_started = true;
     enter_user_mode(
       TASK_TEXT_VA, 
       tasks[next_task].context.sp, 
-      tasks[next_task].kernel_sp 
+      tasks[next_task].kernel_sp,
+      tasks[next_task].context.satp 
     );
     return;
   }
   
   switch_to_task(&tasks[old_task].context, &tasks[next_task].context);
+}
+
+trapframe_t* schedule_trapframe(trapframe_t *current_tf) {
+    int old_task = current_task;
+
+    if (old_task != -1 && tasks[old_task].state == TASK_STATE_RUNNING) {
+        tasks[old_task].state = TASK_STATE_READY;
+        tasks[old_task].tf = current_tf; 
+    }
+
+    int next_task = -1;
+    for (int i = 0; i < MAX_TASKS; i++) {
+        int idx = (old_task + 1 + i) % MAX_TASKS;
+        if (tasks[idx].state == TASK_STATE_READY && tasks[idx].tf != NULL) {
+            next_task = idx;
+            break;
+        }
+    }
+
+    // Safety check: Never return NULL!
+    if (next_task == -1 || tasks[next_task].tf == NULL) {
+        if (old_task != -1) tasks[old_task].state = TASK_STATE_RUNNING;
+        return current_tf; 
+    }
+
+    tasks[next_task].state = TASK_STATE_RUNNING;
+    current_task = next_task;
+
+    return tasks[next_task].tf;
 }

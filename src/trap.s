@@ -6,28 +6,26 @@
 
 .align 2
 trap_entry:
-
-  # Swap user sp with kernel sp stored in sscratch, use this when multiple stacks exist
+  # 1. Swap user SP with kernel SP stored in sscratch
   csrrw sp, sscratch, sp
 
-  # Allocate stack space for general registers (31 registers * 8 bytes = 248 bytes)
-  addi sp, sp, -256
+  # 2. Allocate stack space for trapframe (280 bytes)
+  addi sp, sp, -280
 
-
-  # Save all the registers onto the stack
-  sd x1,  0(sp)
-  # sd x2,  8(sp)
-  sd x3,  16(sp)
-  sd x4,  24(sp)
-  sd x5,  32(sp)
-  sd x6,  40(sp)
-  sd x7,  48(sp)
-  sd x8,  56(sp)
-  sd x9,  64(sp)
-  sd x10, 72(sp)
-  sd x11, 80(sp)
-  sd x12, 88(sp)
-  sd x13, 96(sp)
+  # Save general registers (x1 - x31)
+  sd x1,   0(sp)
+  # x2 (sp) saved below
+  sd x3,   16(sp)
+  sd x4,   24(sp)
+  sd x5,   32(sp)
+  sd x6,   40(sp)
+  sd x7,   48(sp)
+  sd x8,   56(sp)
+  sd x9,   64(sp)
+  sd x10,  72(sp)
+  sd x11,  80(sp)
+  sd x12,  88(sp)
+  sd x13,  96(sp)
   sd x14, 104(sp)
   sd x15, 112(sp)
   sd x16, 120(sp)
@@ -47,29 +45,42 @@ trap_entry:
   sd x30, 232(sp)
   sd x31, 240(sp)
 
+  # Save original user SP from sscratch
+  csrr t0, sscratch
+  sd   t0, 8(sp)
 
-  # Retrieve the original user sp from sscratch and save it
-  csrr  t0, sscratch
-  sd    t0, 8(sp)
+  # Save sstatus and sepc
+  csrr t0, sstatus
+  csrr t1, sepc
+  sd   t0, 256(sp)
+  sd   t1, 264(sp)
 
-  # Pass scause, sepc, and stval as arguments to the C function
-  csrr  a0, scause
-  csrr  a1, sepc
-  csrr  a2, stval
-
-
-  # Call the C high-level trap handler
-  # Arguments: a0 = scause, a1 = sepc, a2 = stval
+  # Call C trap handler: a0 = trapframe pointer, a1 = scause, a2 = stval
+  mv   a0, sp
+  csrr a1, scause
+  csrr a2, stval
   call trap_handler
 
+  # trap_handler returns the NEXT task's trapframe pointer in a0!
+  mv sp, a0
 
-  # Update sepc in case the C handler modified the return address
-  csrw  sepc, a0
+  # Load target task's satp and switch address spaces
+  ld   t0, 272(sp)
+  csrw satp, t0
+  sfence.vma
 
+  # Restore CSRs for target task
+  ld   t0, 256(sp)
+  ld   t1, 264(sp)
+  csrw sstatus, t0
+  csrw sepc, t1
 
-  # Restore registers (Skip x2/sp if relying on addi sp, sp, 248 later)
+  # Save target task's kernel stack back into sscratch for next trap
+  addi t0, sp, 280
+  csrw sscratch, t0
+
+  # Restore general registers
   ld x1,   0(sp)
-  # ld x2, 8(sp)  Skip overwriting sp here so stack index arithmetic works
   ld x3,   16(sp)
   ld x4,   24(sp)
   ld x5,   32(sp)
@@ -100,16 +111,8 @@ trap_entry:
   ld x30,  232(sp)
   ld x31,  240(sp)
 
-  # Restore user sp back to sscratch
-  ld    t0, 8(sp)
-  csrw  sscratch, t0
+  # Restore target task's User SP directly
+  ld sp, 8(sp)
 
-
-  # Deallocate stack frame
-  addi sp, sp, 256
-
-  # Swap back to the user stack pointer
-  csrrw sp, sscratch, sp
-
-  # Return to user space
+  # sret flips privilege level back to U-Mode (or S-Mode depending on sstatus.SPP)
   sret

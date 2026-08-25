@@ -24,6 +24,9 @@ enter_user_mode:
 
   csrw sscratch, a2
 
+  csrw satp, a3
+  sfence.vma
+
   # Clean registers to prevent leaking kernel memory addresses to user space
   li a0, 0
   li a1, 0
@@ -31,12 +34,3 @@ enter_user_mode:
 
   # Drop privilege to U-mode and jump to sepc (entry_point)
   sret
-
-
-.global user_task_entry_trampoline
-user_task_entry_trampoline:
-  li a0, 0x00010000       # TASK_TEXT_VA
-  li a1, 0x40002000       # TASK_STACK_VA top
-  li a2, 0x40001000       # TASK_KERNEL_STACK_VA top
-  # TODO: This is a temperorary function, with fixed values, fix later 
-  j enter_user_mode

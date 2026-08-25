@@ -38,6 +38,13 @@ typedef struct {
   uint64_t satp;// Holds the root table addr
 } context_t;
 
+typedef struct {
+  uint64_t regs[32];   // x0-x31 (offset 0 to 248)
+  uint64_t sstatus;    // offset 256
+  uint64_t sepc;       // offset 264
+  uint64_t satp;       // offset 272
+} trapframe_t;
+
 
 // Control Block for a Task (TCB)
 typedef struct {
@@ -47,6 +54,7 @@ typedef struct {
   bool is_user_task;
   bool has_started;
   uint64_t kernel_sp;
+  trapframe_t *tf;
 } Task;
 
 extern context_t kernel_ctx;
@@ -59,5 +67,8 @@ int task_create(void (*entry_point)(void), int stack_pages, uint64_t flags);
 void task_exit(void);
 
 void yield(void);
+
+
+trapframe_t* schedule_trapframe(trapframe_t *current_tf);
 
 #endif // TASKS_H

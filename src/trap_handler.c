@@ -10,7 +10,7 @@
 // Define how many timer ticks to wait for the next interrupt
 #define TIMER_INTERVAL  100000ULL
 
-uint64_t trap_handler(uint64_t scause, uint64_t sepc, uint64_t stval){
+trapframe_t* trap_handler(trapframe_t *tf, uint64_t scause, uint64_t stval) {
 
   // Top bit (63 in RV64) indicates an Interrupt vs Exception
   if (scause & SCAUSE_INTERRUPT_BIT){
@@ -23,31 +23,26 @@ uint64_t trap_handler(uint64_t scause, uint64_t sepc, uint64_t stval){
         sbi_set_timer(get_time() + TIMER_INTERVAL);
 
         tick_handler();
-        yield();
-        break;
+        return schedule_trapframe(tf); 
       default:
         uart_putf("An unknown interrupt occurred with ID: %d\n", interrupt_id);
         break;
     }
 
-
-    // For interrupts, return original sepc to resume where interrupted
-    return sepc;
-
   } else {
     uint64_t exception_id = scause & ~SCAUSE_INTERRUPT_BIT;
-    uart_putf("Exception %d at PC 0x%lx (Trap Value / Fault Address: 0x%lx)\n", exception_id, sepc, stval);
+    uart_putf("Exception %d at PC 0x%lx (Trap Value / Fault Address: 0x%lx)\n", exception_id, tf->sepc, stval);
 
     switch(exception_id){
       case EXCEPTION_ILLEGAL_INST:
         uart_putf("Illegal instruction: %d. ", stval);
         uart_puts("Skipping instruction.\n");
         // Normal 4 byte instructions
-        if((*(uint16_t *)sepc & 0x3) == 0x3)
-          sepc += 4;
+        if((*(uint16_t *)tf->sepc & 0x3) == 0x3)
+          tf->sepc += 4;
         // Special 2 Byte instructions
         else
-          sepc += 2;
+          tf->sepc += 2;
         break;
 
       case EXCEPTION_ECALL_U:
@@ -60,6 +55,6 @@ uint64_t trap_handler(uint64_t scause, uint64_t sepc, uint64_t stval){
         while (1);
     }
   }
-  return sepc;
+  return tf;
 }
 // TODO: Implement handling of more exceptions and interrupts

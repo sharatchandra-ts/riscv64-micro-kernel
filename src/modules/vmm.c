@@ -125,9 +125,9 @@ void vmm_map_range(uint64_t root_ppn, uint64_t start, uint64_t end, uint64_t fla
 }
 
 uint64_t vmm_alloc_page(uint64_t root_ppn, uint64_t va, uint64_t perm_flags) {
-  uint8_t *page = pmm_alloc_raw_page();  // just allocates, doesn't zero
+  uint8_t *page = pmm_alloc_zeroed_page();  // just allocates, doesn't zero
   vmm_map_page(root_ppn, va, (uint64_t)page, perm_flags);
-  for (int i = 0; i < PAGE_SIZE; i++) page[i] = 0; 
+  // for (int i = 0; i < PAGE_SIZE; i++) page[i] = 0; 
   return va;
 }
 
@@ -147,6 +147,8 @@ uint64_t vmm_create_root_table(void){
   vmm_map_range(root_ppn, (uint64_t)_stack_bottom, (uint64_t)_stack_top, PTE_V | PTE_R | PTE_W);
   // NOT PTE_X (never execute a device register).
   vmm_map_range(root_ppn, (uint64_t)UART_BASE, (uint64_t)UART_END, PTE_V | PTE_R | PTE_W);
+
+  vmm_map_range(root_ppn, (uint64_t)_page_alloc_start, (uint64_t)_page_alloc_end, PTE_V | PTE_R | PTE_W);
 
   return root_ppn;
 }

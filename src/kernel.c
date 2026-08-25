@@ -54,8 +54,8 @@ int kmain(void){
 
   kernel_ctx.satp = (8ULL << 60) | root_ppn;
 
+  task_create(taskA, 1, 0);
   task_create(0, 1, PTE_U);
-  task_create(taskB, 1, PTE_U);
 
   while(1);
 }
@@ -79,7 +79,6 @@ void timer_init(void) {
 
 void kernel_map_init(void){
   root_ppn = vmm_create_root_table();
-  vmm_map_range(root_ppn, (uint64_t)_page_alloc_start, (uint64_t)_page_alloc_end, PTE_V | PTE_R | PTE_W);
 }
 
 
